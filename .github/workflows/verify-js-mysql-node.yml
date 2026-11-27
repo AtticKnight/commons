@@ -31,12 +31,22 @@ jobs:
           node-version: '24'
       - name: Build the JavaScript package from the submitted Kotlin source
         working-directory: implementation
-        run: ./gradlew --no-daemon --max-workers=2 :commons-test:packJsPackage -Pversion=8.0.2 -Psigning.skip=true
+        run: |
+          ./gradlew --no-daemon --max-workers=2 \
+            :commons-core:packJsPackage :commons-transport:packJsPackage \
+            :commons-node:packJsPackage :commons-node-remote:packJsPackage \
+            :commons-worker:packJsPackage :commons-worker-remote:packJsPackage \
+            :commons-wallet:packJsPackage :commons-test:packJsPackage \
+            -Pversion=0.0.0-local.1 -Psigning.skip=true
       - name: Install the built package and matching Commons dependencies
         run: |
           mkdir run-test
           cp verification/mysql-node.mjs run-test/
-          npm install --prefix run-test --no-fund --no-audit --no-package-lock @attocash/commons-core@8.0.2 ./implementation/commons-test/build/packages/attocash-commons-test-8.0.2.tgz
+          packages=()
+          for module in core transport node node-remote worker worker-remote wallet test; do
+            packages+=("$PWD/implementation/commons-$module/build/packages/attocash-commons-$module-0.0.0-local.1.tgz")
+          done
+          npm install --prefix run-test --no-fund --no-audit --no-package-lock "${packages[@]}"
       - name: Check the genesis ledger through two fresh node and database pairs
         run: node run-test/mysql-node.mjs
       - name: Record the public Docker image identifiers
