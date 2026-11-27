@@ -1,0 +1,57 @@
+name: Verify Atto conversions on PostgreSQL
+on:
+  push:
+    branches: [verify/postgres-boolean-round-trip]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.1
+        env:
+          POSTGRES_DB: atto_check
+          POSTGRES_USER: atto_check
+          POSTGRES_PASSWORD: local_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U atto_check -d atto_check"
+          --health-interval 5s --health-timeout 3s --health-retries 15
+    env:
+      ATTO_TEST_DATABASE: r2dbc:postgresql://atto_check:local_fixture@127.0.0.1:5432/atto_check
+      STARTER_SOURCE: commons-spring-boot-starter/src/main/kotlin/cash/atto/commons/spring/conversion/AttoR2dbcCustomConversionsAutoConfiguration.kt
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+      - name: Observe an insert on the old starter
+        run: |
+          git show 4282f16871b9f7539848d313c0e2bf5b374d8cdd:"$STARTER_SOURCE" > "$STARTER_SOURCE"
+          if ./gradlew :commons-spring-boot-starter:test --tests 'cash.atto.commons.spring.PostgresBooleanRoundTripTest' --console=plain; then
+            echo 'Original PostgreSQL boolean round trip passed'
+          else
+            python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as xml
+          p=pathlib.Path('commons-spring-boot-starter/build/test-results/test/TEST-cash.atto.commons.spring.PostgresBooleanRoundTripTest.xml')
+          failure=xml.parse(p).find('.//failure')
+          assert failure is not None
+          text=failure.get('message','')+' '+(failure.text or '')
+          for line in text.splitlines():
+              if 'Caused by:' in line or 'BadSqlGrammar' in line or 'column "active"' in line:
+                  print(line.strip()[:300])
+          PY
+          fi
+          git show HEAD:"$STARTER_SOURCE" > "$STARTER_SOURCE"
+      - name: Store and re-read both native Boolean values with the corrected starter
+        run: |
+          ./gradlew :commons-spring-boot-starter:test --tests 'cash.atto.commons.spring.PostgresBooleanRoundTripTest' --console=plain
+          PGPASSWORD=local_fixture psql --host=127.0.0.1 --username=atto_check --dbname=atto_check --command 'SELECT active, pg_typeof(active) FROM atto_dialect_probe ORDER BY id;'

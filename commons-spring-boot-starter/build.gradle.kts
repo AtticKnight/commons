@@ -57,6 +57,7 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-data-r2dbc")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testRuntimeOnly("io.r2dbc:r2dbc-h2")
+    testRuntimeOnly("org.postgresql:r2dbc-postgresql")
     testImplementation(libs.mockk)
 }
 
