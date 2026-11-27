@@ -1,0 +1,58 @@
+name: Verify generated Atto OpenAPI discriminator targets
+on:
+  push:
+    branches: [verify/openapi-block-mappings]
+permissions:
+  contents: read
+jobs:
+  document:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      SOURCE_FILE: commons-spring-boot-starter/src/main/kotlin/cash/atto/commons/spring/schema/AttoSpringDocOpenApiAutoConfiguration.kt
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+      - name: Generate a real WebFlux API document with the original starter
+        run: |
+          git show 4282f16871b9f7539848d313c0e2bf5b374d8cdd:"$SOURCE_FILE" > "$SOURCE_FILE"
+          if ./gradlew :commons-spring-boot-starter:test --tests 'verification.openapi.AttoGeneratedDocumentTest' --tests 'cash.atto.commons.spring.AttoSpringDocOpenApiAutoConfigurationTest' --console=plain; then
+            echo 'The original starter already passed' && exit 1
+          fi
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          p=pathlib.Path('commons-spring-boot-starter/build/test-results/test/TEST-verification.openapi.AttoGeneratedDocumentTest.xml')
+          root=ET.parse(p)
+          output=root.findtext('system-out') or ''
+          rows=[x for x in output.splitlines() if 'Generated /v3/api-docs:' in x]
+          for line in rows: print(line)
+          errors=' '.join(e.text or '' for e in root.findall('testcase/failure'))
+          assert rows and 'Unresolved Atto block discriminator targets' in errors
+          for variant in ['Send','Receive','Open','Change']:
+              assert '#/components/schemas/Atto'+variant+'Block' in errors
+          PY
+          git show HEAD:"$SOURCE_FILE" > "$SOURCE_FILE"
+      - name: Generate the corrected API document and run the complete starter suite
+        run: ./gradlew :commons-spring-boot-starter:check --console=plain
+      - name: Verify the corrected service response and report test totals
+        run: |
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          folder=pathlib.Path('commons-spring-boot-starter/build/test-results/test')
+          root=ET.parse(folder/'TEST-verification.openapi.AttoGeneratedDocumentTest.xml')
+          rows=[x for x in (root.findtext('system-out') or '').splitlines() if 'Generated /v3/api-docs:' in x]
+          for line in rows: print(line)
+          assert rows and rows[-1].endswith('targets: []')
+          suites=[ET.parse(p).getroot() for p in folder.glob('TEST-*.xml')]
+          counts={k:sum(int(r.get(k,0)) for r in suites) for k in ('tests','errors','failures','skipped')}
+          print('Starter test totals',counts)
+          assert counts['tests']>=20 and counts['failures']==counts['errors']==0
+          PY
