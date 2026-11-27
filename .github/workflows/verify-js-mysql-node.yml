@@ -1,0 +1,44 @@
+name: Verify custom and root MySQL logins on a local Atto node
+on:
+  push:
+    branches: [verify/js-mysql-node]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+    steps:
+      - name: Check out the independent test
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check out the submitted source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ab806b89d724ff34dfd83c52335f9ea9f58c7539
+          path: implementation
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build the JavaScript package from the submitted Kotlin source
+        working-directory: implementation
+        run: ./gradlew --no-daemon --max-workers=2 :commons-test:packJsPackage -Pversion=8.0.2 -Psigning.skip=true
+      - name: Install the built package and matching Commons dependencies
+        run: |
+          mkdir run-test
+          cp verification/mysql-node.mjs run-test/
+          npm install --prefix run-test --no-fund --no-audit --no-package-lock @attocash/commons-core@8.0.2 ./implementation/commons-test/build/packages/attocash-commons-test-8.0.2.tgz
+      - name: Check the genesis ledger through two fresh node and database pairs
+        run: node run-test/mysql-node.mjs
+      - name: Record the public Docker image identifiers
+        if: always()
+        run: docker image ls --digests --format '{{.Repository}} {{.Tag}} {{.Digest}}'
