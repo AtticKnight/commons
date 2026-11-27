@@ -18,7 +18,9 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 
-data class AttoProbeBalance(val balance: String)
+data class AttoProbeBalance(
+    val balance: String,
+)
 
 @RestController
 class BalanceProbeController {
@@ -41,21 +43,37 @@ class AttoGeneratedDocumentTest {
                 "server.address=127.0.0.1",
                 "spring.r2dbc.url=r2dbc:h2:mem:///schema_probe",
                 "spring.main.banner-mode=off",
-            ).run().use { app ->
+            ).run()
+            .use { app ->
                 val port = app.environment.getRequiredProperty("local.server.port")
                 val url = URI.create("http://127.0.0.1:$port/v3/api-docs")
-                val response = HttpClient.newHttpClient().send(
-                    HttpRequest.newBuilder(url).GET().build(), HttpResponse.BodyHandlers.ofString(),
-                )
+                val response =
+                    HttpClient.newHttpClient().send(
+                        HttpRequest.newBuilder(url).GET().build(),
+                        HttpResponse.BodyHandlers.ofString(),
+                    )
                 assertThat(response.statusCode()).isEqualTo(200)
                 val doc = Json.parseToJsonElement(response.body()).jsonObject
                 assertThat(doc.getValue("paths").jsonObject.keys).contains("/balance")
-                val schemas = doc.getValue("components").jsonObject.getValue("schemas").jsonObject
+                val schemas =
+                    doc
+                        .getValue("components")
+                        .jsonObject
+                        .getValue("schemas")
+                        .jsonObject
                 assertThat(schemas.keys).contains("AttoProbeBalance", "AttoBlock")
-                val mappings = schemas.getValue("AttoBlock").jsonObject.getValue("discriminator")
-                    .jsonObject["mapping"] as? JsonObject
-                val dangling = mappings.orEmpty().values.map { it.jsonPrimitive.content }
-                    .filter { it.substringAfterLast('/') !in schemas }
+                val mappings =
+                    schemas
+                        .getValue("AttoBlock")
+                        .jsonObject
+                        .getValue("discriminator")
+                        .jsonObject["mapping"] as? JsonObject
+                val dangling =
+                    mappings
+                        .orEmpty()
+                        .values
+                        .map { it.jsonPrimitive.content }
+                        .filter { it.substringAfterLast('/') !in schemas }
                 println("Generated /v3/api-docs: ${schemas.size} components; unresolved Atto discriminator targets: $dangling")
                 assertThat(dangling).describedAs("Unresolved Atto block discriminator targets").isEmpty()
             }
