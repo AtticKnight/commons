@@ -1,0 +1,52 @@
+name: Verify R2DBC dialect selection
+on:
+  push:
+    branches: [verify/r2dbc-driver-conversions]
+permissions:
+  contents: read
+jobs:
+  starter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+      - name: Reproduce the old H2 and multiple-factory behavior
+        env:
+          STARTER_SOURCE: commons-spring-boot-starter/src/main/kotlin/cash/atto/commons/spring/conversion/AttoR2dbcCustomConversionsAutoConfiguration.kt
+        run: |
+          git show 4282f16871b9f7539848d313c0e2bf5b374d8cdd:"$STARTER_SOURCE" > "$STARTER_SOURCE"
+          if ./gradlew :commons-spring-boot-starter:test --tests 'cash.atto.commons.spring.AttoR2dbcDialectTest' --console=plain; then
+            exit 1
+          fi
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as xml
+          path = pathlib.Path('commons-spring-boot-starter/build/test-results/test/TEST-cash.atto.commons.spring.AttoR2dbcDialectTest.xml')
+          tree = xml.parse(path)
+          cases = tree.findall('testcase')
+          failed = [c.get('name') for c in cases if c.find('failure') is not None]
+          print('Original starter failed', failed)
+          assert len(cases) == 4 and len(failed) == 2
+          assert any('H2 retains native booleans' in n for n in failed)
+          assert any('ambiguous factories' in n for n in failed)
+          PY
+          git show HEAD:"$STARTER_SOURCE" > "$STARTER_SOURCE"
+      - name: Build and run the complete Spring starter suite with driver-specific conversions
+        run: ./gradlew :commons-spring-boot-starter:check --console=plain
+      - name: Report test totals
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as xml
+          roots=[xml.parse(p).getroot() for p in glob.glob('commons-spring-boot-starter/build/test-results/test/TEST-*.xml')]
+          totals={k:sum(int(r.get(k,0)) for r in roots) for k in ('tests','failures','errors','skipped')}
+          print('Spring starter suite',totals)
+          assert totals['tests']>=4 and totals['failures']==totals['errors']==0
+          PY
